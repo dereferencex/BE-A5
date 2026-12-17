@@ -34,14 +34,18 @@ async function fetchPage(url) {
   return await response.text();
 }
 
-function cachePathFor(url) {
+function catalogueCachePath(url) {
   const name = new URL(url).pathname.split("/").pop();
   return path.join(CACHE_DIR, `catalogue-${name}`);
 }
 
-async function loadPage(url) {
-  const cachePath = cachePathFor(url);
+function bookCachePath(url) {
+  const parts = new URL(url).pathname.split("/").filter(Boolean);
+  const slug = parts[parts.length - 2] ?? parts[parts.length - 1];
+  return path.join(CACHE_DIR, "details", `${slug}.html`);
+}
 
+async function loadPage(url, cachePath) {
   try {
     const html = await readFile(cachePath, "utf8");
     console.log(`CACHE HIT size=${Buffer.byteLength(html)} url=${url}`);
@@ -51,28 +55,29 @@ async function loadPage(url) {
   }
 
   const html = await fetchPage(url);
-  await mkdir(CACHE_DIR, { recursive: true });
+  await mkdir(path.dirname(cachePath), { recursive: true });
   await writeFile(cachePath, html);
   console.log(`FETCH size=${Buffer.byteLength(html)} status=200 url=${url}`);
   return html;
 }
 
 async function discover() {
-  const urls = new Set();
+  const books = new Map();
   let discovered = 0;
   let pages = 0;
   let currentUrl = START_URL;
 
   while (currentUrl && pages < MAX_CATALOGUE_PAGES) {
-    const html = await loadPage(currentUrl);
+    const html = await loadPage(currentUrl, catalogueCachePath(currentUrl));
     const $ = cheerio.load(html);
     pages += 1;
 
     $(".product_pod h3 a").each((_, element) => {
       const href = $(element).attr("href");
       if (href) {
-        urls.add(new URL(href, currentUrl).toString());
+        const url = new URL(href, currentUrl).toString();
         discovered += 1;
+        if (!books.has(url)) books.set(url, currentUrl);
       }
     });
 
@@ -80,12 +85,47 @@ async function discover() {
     currentUrl = nextHref ? new URL(nextHref, currentUrl).toString() : null;
   }
 
-  return { pages, discovered, urls: [...urls] };
+  return { pages, discovered, books };
+}
+
+function extractRecord(html, url, sourcePage) {
+  const $ = cheerio.load(html);
+  const product = $(".product_main");
+  const ratingClasses = (product.find(".star-rating").attr("class") ?? "").split(" ").filter(Boolean);
+  const description = $("#product_description + p").first().text().replace(/\s+/g, " ").trim() || null;
+
+  return {
+    title: product.find("h1").text().trim(),
+    product_url: url,
+    price_text: product.find(".price_color").text().trim(),
+    availability_text: product.find(".instock.availability").text().replace(/\s+/g, " ").trim(),
+    rating_text: ratingClasses.find((name) => name !== "star-rating") ?? null,
+    description,
+    source_page: sourcePage,
+    fetched_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+  };
+}
+
+async function main() {
+  const { pages, discovered, books } = await discover();
+  console.log(`catalogue_pages=${pages} discovered=${discovered} unique_urls=${books.size}`);
+
+  const records = [];
+  for (const [url, sourcePage] of books) {
+    const html = await loadPage(url, bookCachePath(url));
+    records.push(extractRecord(html, url, sourcePage));
+  }
+
+  await mkdir(CACHE_DIR, { recursive: true });
+  await writeFile(path.join(CACHE_DIR, "raw-records.json"), JSON.stringify(records, null, 2));
+
+  console.log(JSON.stringify(records[0], null, 2));
+  console.log(`detail_pages=${records.length}`);
+  console.log(`missing_descriptions=${records.filter((record) => record.description === null).length}`);
 }
 
 try {
-  const result = await discover();
-  console.log(`catalogue_pages=${result.pages} discovered=${result.discovered} unique_urls=${result.urls.length}`);
+  await main();
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

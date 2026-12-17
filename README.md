@@ -11,3 +11,19 @@ JavaScript lane: Node.js 20+, built-in `fetch`, Cheerio, Zod.
 - **Robots check:** one request to `https://books.toscrape.com/robots.txt` returned HTTP 404 with an HTML "404 Not Found" page — **no robots file found**. A missing file is not permission, it is just a missing file. Proceeding is appropriate here because the sandbox's own published purpose is to be scraped, and the scope is deliberately small and polite.
 
 I will not reuse this code on another site without checking its rules and terms first.
+
+## Record schema
+
+Defined once as a Zod schema in `src/index.js` and checked before any record is stored. `output/books.json` contains only records that pass it; failures go to `output/errors.json` with a reason.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `title` | string | yes | non-empty |
+| `product_url` | string | yes | absolute `https://` URL, also the canonical identity |
+| `price_text` | string | yes | original text, e.g. `£51.77` |
+| `price_gbp` | number | yes | normalized from `price_text`, finite and non-negative |
+| `availability_text` | string | yes | raw availability text from the page |
+| `rating_text` | string or null | yes | e.g. `Three` |
+| `description` | string or null | no | `null` when the page has none |
+| `source_page` | string | yes | absolute `https://` catalogue URL the book was found on |
+| `fetched_at` | string | yes | ISO timestamp (provenance) |

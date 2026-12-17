@@ -5,5 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.js"
+  },
+  "dependencies": {
+    "cheerio": "^1.2.0"
   }
 }
